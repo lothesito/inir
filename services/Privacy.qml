@@ -171,7 +171,8 @@ Singleton {
         property int generation: 0
         command: root._cameraLegacy
             ? ["sh", "-c", "set -- /dev/video[0-9]*; if [ ! -e \"$1\" ]; then echo no; exit; fi; echo yes; find /proc/[0-9]*/fd -maxdepth 1 -lname '/dev/video*' 2>/dev/null | cut -d/ -f3 | sort -u | while read -r p; do cat \"/proc/$p/comm\"; done 2>/dev/null | sort -u"]
-            : [Quickshell.shellPath("scripts/lib/accel-run"), "camera-snapshot"]
+            // Directories already resolves INIR_ACCEL. Preserve the missing-binary fallback.
+            : ["sh", "-c", 'test -x "$1" || exit 127; exec "$1" camera-snapshot', "inir-camera", Directories.accelPath]
         stdout: StdioCollector { id: cameraOutput }
         onExited: (code, status) => {
             if (!root._cameraWatched) return

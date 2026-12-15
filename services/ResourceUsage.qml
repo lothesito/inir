@@ -2,6 +2,7 @@ pragma Singleton
 pragma ComponentBehavior: Bound
 
 import qs.modules.common
+import qs.modules.common.functions
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -91,6 +92,12 @@ Singleton {
         command: ["bash", "-c", `
             if [ "$1" = "0x10de" ] && command -v nvidia-smi >/dev/null 2>&1; then
                 echo "nvidia-smi:$(command -v nvidia-smi)"
+                # Never hold a secondary or switchable card awake between queries.
+                gpu=$2
+                set -- /sys/class/drm/card[0-9]*/device/vendor
+                if [[ $# == 1 && -r "$gpu/boot_vga" && $(<"$gpu/boot_vga") == 1 ]]; then
+                    echo primary-nvidia
+                fi
             elif [ -f "$2/gpu_busy_percent" ]; then
                 echo "sysfs:$2/gpu_busy_percent"
             elif [ "$1" = "0x8086" ] && command -v intel_gpu_top >/dev/null 2>&1; then
@@ -107,6 +114,8 @@ Singleton {
                 } else if (line.startsWith("nvidia-smi:")) {
                     root._gpuUsageSource = "nvidia-smi";
                     root._nvidiaSmiPath = line.slice(11);
+                } else if (line === "primary-nvidia") {
+                    root._streamNvidia = true;
                 } else if (line.startsWith("intel:")) {
                     root._gpuUsageSource = "intel";
                     root._intelGpuTopPath = line.slice(6);
@@ -118,35 +127,72 @@ Singleton {
         onExited: { root._gpuBackendReady = true; if (root._runningRequested) root._pollSensors(); }
     }
 
+    // A single display GPU can report all seven fields without starting a CLI per sample.
+    property bool _streamNvidia: false
+    readonly property bool _monitorNvidia: Config.options?.resources?.monitorGpu ?? true
+    on_MonitorNvidiaChanged: if (!root._monitorNvidia && root._gpuPollingAllowed) root._clearGpu()
+    readonly property var _nvidiaQuery: [root._nvidiaSmiPath, "--id=" + root._gpuDevice.split("/").pop(),
+        "--query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total,power.draw,clocks.gr,clocks.mem",
+        "--format=csv,noheader,nounits"]
+
+    function _readNvidia(parts: var): void {
+        if (!root._gpuPollingAllowed) return;
+        const rawUsage = parseInt(parts[0]);
+        const rawTemp = parseInt(parts[1]);
+        const memoryUsedMb = parseFloat(parts[2]);
+        const memoryTotalMb = parseFloat(parts[3]);
+        const power = parseFloat(parts[4]);
+        const coreClock = parseFloat(parts[5]);
+        const memoryClock = parseFloat(parts[6]);
+        root.gpuUsage = !isNaN(rawUsage) ? root.clampPercentToUnit(rawUsage / 100) : 0;
+        root.gpuUsageAvailable = !isNaN(rawUsage);
+        root.gpuTemp = root.validTemperature(rawTemp);
+        root.gpuMemoryUsedGb = !isNaN(memoryUsedMb) ? memoryUsedMb / 1024 : -1;
+        root.gpuMemoryTotalGb = !isNaN(memoryTotalMb) ? memoryTotalMb / 1024 : -1;
+        root.gpuPower = !isNaN(power) ? power : -1;
+        root.gpuCoreClockMhz = !isNaN(coreClock) ? coreClock : -1;
+        root.gpuMemoryClockMhz = !isNaN(memoryClock) ? memoryClock : -1;
+    }
+
     Process {
         id: nvidiaGpuProc
-        // Query shared GPU metrics together so consumers do not spawn their own nvidia-smi.
-        // NVIDIA reports core GPU temperature, not AMD-style junction/hotspot.
-        command: ["timeout", "2", root._nvidiaSmiPath, "--id=" + root._gpuDevice.split("/").pop(), "--query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total,power.draw,clocks.gr,clocks.mem", "--format=csv,noheader,nounits"]
-        running: false
+        command: ["timeout", "2", ...root._nvidiaQuery]
         stdout: StdioCollector {
-            id: nvidiaGpuCollector
-            onStreamFinished: {
-                if (!root._gpuPollingAllowed) return;
-                const parts = nvidiaGpuCollector.text.trim().split(",").map(s => s.trim());
-                const rawUsage = parseInt(parts[0]);
-                const rawTemp = parseInt(parts[1]);
-                const memoryUsedMb = parseFloat(parts[2]);
-                const memoryTotalMb = parseFloat(parts[3]);
-                const power = parseFloat(parts[4]);
-                const coreClock = parseFloat(parts[5]);
-                const memoryClock = parseFloat(parts[6]);
-                root.gpuUsage = !isNaN(rawUsage) ? root.clampPercentToUnit(rawUsage / 100) : 0;
-                root.gpuUsageAvailable = !isNaN(rawUsage);
-                root.gpuTemp = root.validTemperature(rawTemp);
-                root.gpuMemoryUsedGb = !isNaN(memoryUsedMb) ? memoryUsedMb / 1024 : -1;
-                root.gpuMemoryTotalGb = !isNaN(memoryTotalMb) ? memoryTotalMb / 1024 : -1;
-                root.gpuPower = !isNaN(power) ? power : -1;
-                root.gpuCoreClockMhz = !isNaN(coreClock) ? coreClock : -1;
-                root.gpuMemoryClockMhz = !isNaN(memoryClock) ? memoryClock : -1;
-            }
+            onStreamFinished: root._readNvidia(text.trim().split(",").map(s => s.trim()))
         }
     }
+
+    function _stopNvidiaStream(): void {
+        nvidiaDeadline.stop();
+        nvidiaStream.running = false;
+    }
+    function _fallbackNvidia(): void {
+        root._streamNvidia = false;
+        root._stopNvidiaStream();
+        if (root._gpuPollingAllowed && !nvidiaGpuProc.running)
+            nvidiaGpuProc.running = true;
+    }
+    Timer {
+        id: nvidiaDeadline
+        onTriggered: root._fallbackNvidia()
+    }
+    Process {
+        id: nvidiaStream
+        command: ShellExec.parentBoundArgs([...root._nvidiaQuery, "--loop-ms=" + pollTimer.interval])
+        stdout: SplitParser {
+            onRead: line => {
+                if (!nvidiaDeadline.running || !root._gpuPollingAllowed) return;
+                const fields = line.split(",").map(s => s.trim());
+                // The driver can also print diagnostics between CSV lines.
+                if (fields.length !== 7 || !fields.some(s => /^[0-9]/.test(s))) return;
+                root._readNvidia(fields);
+                nvidiaDeadline.interval = pollTimer.interval + 2000;
+                nvidiaDeadline.restart();
+            }
+        }
+        onExited: { if (nvidiaDeadline.running) root._fallbackNvidia(); }
+    }
+    Component.onDestruction: root._stopNvidiaStream()
 
     Process {
         id: intelGpuProc
@@ -266,6 +312,7 @@ Singleton {
         root.previousCpuCoreStats = ({});
         root.cpuFrequencyMhz = -1;
         root._gpuPollingAllowed = false;
+        root._stopNvidiaStream();
         nvidiaGpuProc.running = false;
         intelGpuProc.running = false;
         diskProc.running = false;
@@ -358,6 +405,7 @@ Singleton {
 
     function _clearGpu(): void {
         root._gpuPollingAllowed = false;
+        root._stopNvidiaStream();
         root.gpuUsage = 0;
         root.gpuUsageAvailable = false;
         root.gpuTemp = 0;
@@ -388,8 +436,15 @@ Singleton {
             fileGpuVramTotal.reload();
             fileGpuVramTotal.text();
         }
-        else if (root._gpuUsageSource === "nvidia-smi" && !nvidiaGpuProc.running)
-            nvidiaGpuProc.running = true;
+        else if (root._gpuUsageSource === "nvidia-smi") {
+            if (!root._streamNvidia) {
+                if (!nvidiaGpuProc.running) nvidiaGpuProc.running = true;
+            } else if (!nvidiaStream.running && !nvidiaDeadline.running) {
+                nvidiaDeadline.interval = 2000;
+                nvidiaDeadline.start();
+                nvidiaStream.running = true;
+            }
+        }
         else if (root._gpuUsageSource === "intel" && !intelGpuProc.running)
             intelGpuProc.running = true;
     }
@@ -401,6 +456,7 @@ Singleton {
 
     Timer {
         id: pollTimer
+        onIntervalChanged: if (nvidiaStream.running) root._stopNvidiaStream()
         interval: Config.options?.resources?.updateInterval ?? 3000
         running: root._runningRequested
         repeat: true

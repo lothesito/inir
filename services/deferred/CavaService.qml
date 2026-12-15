@@ -364,7 +364,10 @@ Singleton {
     Process {
         id: cavaProc
         running: false
-        command: ShellExec.parentBoundArgs(["cava", "-p", root.configPath])
+        command: ShellExec.parentBoundArgs(["sh", "-c",
+            'runner="$HOME/.local/share/iris-lothe/cava/run"; ' +
+            'if [ -x "$runner" ]; then exec "$runner" "$@"; fi; exec cava "$@"',
+            "inir-cava", "-p", root.configPath])
         // A source that goes away (the one stream captured beside a filtered app, an unplugged sink) ends cava
         // instead of PipeWire relinking it to the microphone; the exit re-resolves the source.
         environment: ({ PIPEWIRE_PROPS: "{ node.dont-reconnect = true }" })
