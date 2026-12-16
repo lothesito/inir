@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pipewire
 import qs.modules.common
+import qs.modules.common.functions
 
 // Who is using the microphone, the camera or the screen right now. Mic and camera come from PipeWire links (a
 // device node feeding an app's stream); cameras opened straight through V4L2 are read from /proc while a device
@@ -128,6 +129,7 @@ Singleton {
     property bool _cameraLegacy: false
     property int _cameraGeneration: 0
     property bool _cameraPending: false
+    property bool _cameraSnapshotValid: false
 
     function refreshCameras(): void {
         if (!root._cameraWatched) return
@@ -140,6 +142,7 @@ Singleton {
     }
     on_CameraWatchedChanged: {
         root._cameraGeneration++
+        root._cameraSnapshotValid = false
         root._cameraPending = false
         if (root._cameraWatched) {
             Qt.callLater(root.refreshCameras)
@@ -159,10 +162,45 @@ Singleton {
         interval: 250
         onTriggered: root.refreshCameras()
     }
+    // udev reports device changes, inotify reports opens and closes. Only a
+    // snapshot can identify the holders, including apps outside PipeWire.
+    Process {
+        id: cameraEvents
+        property bool ready: false
+        running: root._cameraWatched && root.hasCamera && DeviceEvents.udevAvailable && !cameraSettle.running
+        command: ShellExec.parentBoundArgs(["sh", "-c",
+            'LC_ALL=C exec inotifywait -m -e open -e close -e delete_self -e move_self -e attrib --format %e -- /dev/video[0-9]*'])
+        onRunningChanged: if (!running) ready = false
+        stderr: SplitParser {
+            onRead: line => {
+                if (cameraEvents.running && line.trim() === "Watches established.") {
+                    cameraEvents.ready = true
+                    // Cover opens between the initial snapshot and arming the watches.
+                    cameraChange.start()
+                }
+            }
+        }
+        stdout: SplitParser {
+            onRead: line => {
+                if (/^(OPEN|CLOSE)/.test(line)) {
+                    if (!cameraChange.running) cameraChange.start()
+                } else cameraSettle.restart() // The device or its permissions changed.
+            }
+        }
+    }
+    // Browsers probe several devices in a burst. Wait once from the first
+    // event (not the last), so a steady stream cannot starve detection.
     Timer {
-        interval: 5000
+        id: cameraChange
+        interval: 250
+        onTriggered: root.refreshCameras()
+    }
+    Timer {
+        // Reconcile missed events. Keep the original cadence while a device is
+        // held, after a failed scan, or without a confirmed event stream.
+        interval: cameraEvents.running && cameraEvents.ready && root._cameraSnapshotValid
+            && root.v4l2Apps.length === 0 ? 60000 : 5000
         repeat: true
-        // Without udev, the cheap native presence scan also discovers hotplug.
         running: root._cameraWatched && (root.hasCamera || !DeviceEvents.udevAvailable)
         onTriggered: root.refreshCameras()
     }
@@ -176,22 +214,23 @@ Singleton {
         stdout: StdioCollector { id: cameraOutput }
         onExited: (code, status) => {
             if (!root._cameraWatched) return
-            if (generation === root._cameraGeneration && status === 0) {
+            if (generation === root._cameraGeneration) {
                 let snapshot = null
-                if (code === 0 && root._cameraLegacy) {
+                if (status === 0 && code === 0 && root._cameraLegacy) {
                     const lines = cameraOutput.text.trim().split("\n")
                     if (lines[0] === "yes" || lines[0] === "no")
                         snapshot = { hasCamera: lines[0] === "yes", apps: lines.slice(1) }
-                } else if (code === 0) {
+                } else if (status === 0 && code === 0) {
                     try { snapshot = JSON.parse(cameraOutput.text) } catch (e) {}
                 }
                 // An older accel prints its help for an unknown command. Only
                 // capability absence, never a scan failure, selects the fallback.
-                if (!root._cameraLegacy && (code === 127 || (code === 0 && cameraOutput.text.trim().startsWith("inir-accel ")))) {
+                if (status === 0 && !root._cameraLegacy && (code === 127 || (code === 0 && cameraOutput.text.trim().startsWith("inir-accel ")))) {
                     root._cameraLegacy = true
                     root._cameraPending = true
                 }
-                if (snapshot && typeof snapshot.hasCamera === "boolean" && Array.isArray(snapshot.apps)) {
+                root._cameraSnapshotValid = !!snapshot && typeof snapshot.hasCamera === "boolean" && Array.isArray(snapshot.apps)
+                if (root._cameraSnapshotValid) {
                     root.hasCamera = snapshot.hasCamera
                     const names = snapshot.hasCamera ? snapshot.apps.filter(name => typeof name === "string"
                         && name.length > 0 && !["pipewire", "wireplumber"].includes(name)) : []
