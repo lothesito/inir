@@ -67,6 +67,16 @@ Singleton {
         return summary;
     }
 
+    function toggle(): void {
+        if (!root.available) return;
+        if (root.simulated.length > 0) {
+            root.simulated = root.enabled ? "off" : "on";
+            return;
+        }
+        const adapter = Bluetooth.defaultAdapter;
+        if (adapter) adapter.enabled = !adapter.enabled;
+    }
+
     function connectionTooltip(): string {
         if (!root.enabled) return Translation.tr("Bluetooth is disabled");
         if (!root.connected) return Translation.tr("Bluetooth disconnected");

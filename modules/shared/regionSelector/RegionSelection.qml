@@ -16,7 +16,9 @@ PanelWindow {
     color: "transparent"
     WlrLayershell.namespace: "quickshell:regionSelector"
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: PolkitService.active ? WlrKeyboardFocus.None : WlrKeyboardFocus.Exclusive
+    // Focus only once every screen is captured: taking it earlier dims the shot window through focus-based window rules.
+    WlrLayershell.keyboardFocus: PolkitService.active || !root.captured || GlobalStates.regionSelectorCapturing > 0
+        ? WlrKeyboardFocus.None : WlrKeyboardFocus.Exclusive
     exclusionMode: ExclusionMode.Ignore
     anchors {
         left: true
@@ -242,8 +244,18 @@ PanelWindow {
     property real regionX: Math.min(dragStartX, draggingX)
     property real regionY: Math.min(dragStartY, draggingY)
 
+    // A screen can disappear or the selector can close while grim is still running.
+    property bool capturePending: false
+    function finishCapture(): void {
+        if (!root.capturePending) return
+        root.capturePending = false
+        GlobalStates.regionSelectorCapturing--
+    }
+    Component.onDestruction: root.finishCapture()
     Component.onCompleted: {
+        root.capturePending = true
         root.screenshotReady = false
+        GlobalStates.regionSelectorCapturing++
         screenshotProc.running = true
     }
     // Nothing is drawn until grim has the screen: drawn at once, the veil was sometimes in the capture, so the frozen
@@ -256,6 +268,7 @@ PanelWindow {
         command: ["bash", "-c", `mkdir -p '${StringUtils.shellSingleQuoteEscape(root.screenshotDir)}' && grim ${root.shotWindow ? "-T '" + StringUtils.shellSingleQuoteEscape(root.shotWindow.key) + "'" : "-o '" + StringUtils.shellSingleQuoteEscape(root.screen.name) + "'"} '${StringUtils.shellSingleQuoteEscape(root.screenshotPath)}'`]
         onExited: (exitCode, exitStatus) => {
             root.captured = true
+            root.finishCapture()
             if (exitCode !== 0) {
                 root.screenshotReady = false
                 Quickshell.execDetached(["notify-send", "Region search failed", "grim failed to capture the screen" , "-a", "Region Selector", "-t", "4000"])

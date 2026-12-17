@@ -2,10 +2,10 @@
   "manifest": "https://inir.space/releases/manifest.json",
   "fallback": "https://github.com/snowarch/{repo}/releases/download/v{version}/{file}",
   "cli": {
-    "version": "0.2.26",
+    "version": "0.2.28",
     "sha256": {
-      "amd64": "a462d26f27c04ac026e4bd6cfd17d78c4aa638d23af19400d0ddd4819b333d2b",
-      "arm64": "1bbdd366ba46a36e29ddd59df18abe6c5cb49cb405f3066318be63fe4bbcfbc3"
+      "amd64": "d7c4334d120cc56a016713dcccb8e90111ed4186e2168964d2c0632edee78bf1",
+      "arm64": "81497c15d2d8e3202626e10d1a84299b01efa531f977b7f6bd167c67d51c2694"
     }
   },
   "parts": {
@@ -34,9 +34,9 @@
     "inir-files": {
       "repo": "inir-files",
       "dest": "files",
-      "version": "0.2.5",
-      "file": "inir-files-0.2.5-x86_64.tar.gz",
-      "sha256": "04a3f35cfc2e164f337fbc69d30288c6d9e394504496ff8522947f8ffdd50004"
+      "version": "0.2.7",
+      "file": "inir-files-0.2.7-x86_64.tar.gz",
+      "sha256": "08f8dfc43ef3a0f097a323d6c7f499f1bfb8bbcaaab374055a96ab26bc5605a8"
     },
     "qs-rs-webengine": {
       "repo": "qs-rs",

@@ -488,14 +488,12 @@ Item {
                           active: Network.wifiEnabled
                           onClicked: Network.toggleWifi()
                       }
-                      Revealer {
-                          reveal: BluetoothStatus.available
                       QuickToggle {
+                          visible: BluetoothStatus.available
                           icon: BluetoothStatus.enabled ? "bluetooth" : "bluetooth_disabled"
                           label: Translation.tr("Bluetooth")
                           active: BluetoothStatus.enabled
                           onClicked: BluetoothStatus.toggle()
-                      }
                       }
                       QuickToggle {
                           icon: Notifications.silent ? "notifications_off" : "notifications"
@@ -1218,14 +1216,14 @@ Item {
                         Rectangle {
                             Layout.preferredWidth: 1
                             Layout.preferredHeight: 12
-                            visible: (ResourceUsage.diskTotal > 1 || Battery.available) && (DateTime.uptime ?? "").length > 0
+                            visible: (ResourceUsage.diskTotal > 1 || Battery.available) && (DateTime.uptimeDisplay ?? "").length > 0
                             color: root.colBorder
                             opacity: 0.4
                         }
 
                         RowLayout {
                             Layout.fillWidth: true
-                            visible: (DateTime.uptime ?? "").length > 0
+                            visible: (DateTime.uptimeDisplay ?? "").length > 0
                             spacing: 5
 
                             MaterialSymbol {
@@ -1240,7 +1238,7 @@ Item {
                             }
                             Item { Layout.fillWidth: true }
                             StyledText {
-                                text: DateTime.uptime
+                                text: DateTime.uptimeDisplay
                                 font { pixelSize: Appearance.font.pixelSize.smallest; family: Appearance.font.family.numbers; weight: Font.Medium }
                                 color: root.colSubtext
                             }

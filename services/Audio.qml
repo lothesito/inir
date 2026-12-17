@@ -197,6 +197,17 @@ Singleton {
     function _finishDefaultDevice(ok: bool): void {
         defaultStartGuard.stop()
         root._defaultBusy = false
+        // Some policies update the preference but leave the live default unchanged.
+        // Only follow a successful selection that has not already been superseded.
+        const node = root._defaultInFlight
+        root._defaultInFlight = null
+        if (ok && node && Pipewire.nodes.values.includes(node)
+                && !(node.isSink ? root._queuedDefaultSink : root._queuedDefaultSource)
+                && node !== (node.isSink ? root.rawSink : root.source)) {
+            const name = String(node.properties?.["node.name"] || node.name || "")
+            if (name) Quickshell.execDetached(["pw-metadata", "-n", "default", "0",
+                node.isSink ? "default.audio.sink" : "default.audio.source", JSON.stringify({ name })])
+        }
         if (!ok && root._pendingSink?.id === root._defaultInFlightId && !root._queuedDefaultSink) {
             root._pendingSink = null
             pendingSinkTimeout.stop()
@@ -208,6 +219,7 @@ Singleton {
     // before launching, so same-turn selections cannot replace its command.
     property bool _defaultBusy: false
     property int _defaultInFlightId: -1
+    property PwNode _defaultInFlight: null
     property PwNode _queuedDefaultSink: null
     property PwNode _queuedDefaultSource: null
     Timer {
@@ -227,6 +239,7 @@ Singleton {
         }
         root._defaultBusy = true
         root._defaultInFlightId = node.id
+        root._defaultInFlight = node
         wpctlSetDefaultDevice.command = ["wpctl", "set-default", String(node.id)]
         defaultStartGuard.restart()
         wpctlSetDefaultDevice.running = true
@@ -408,6 +421,7 @@ Singleton {
 
     function setDefaultNode(node, isSink: bool): void {
         if (!node || !Pipewire.nodes.values.includes(node) || node.isStream || node.isSink !== isSink || !node.audio) return
+
         const nodeId = Number(node.id ?? 0)
         if (!Number.isFinite(nodeId) || nodeId <= 0) return
         if (isSink) {
@@ -498,7 +512,7 @@ Singleton {
     readonly property var sessionEvents: ["boot", "login", "lock"]
     readonly property var uiEvents: ["open", "close", "navigate", "select", "toggleOn", "toggleOff", "volume", "screenshot", "error", "deviceAdded", "deviceRemoved"]
 
-    readonly property var builtinPacks: ["aurora", "tactile", "lounge", "orbit", "crystal", "arcade"]
+    readonly property var builtinPacks: ["aurora", "tactile", "lounge", "orbit", "crystal", "arcade", "material"]
     property var userPacks: []
     readonly property string familyPack: ({ ii: "aurora", iris: "orbit", waffle: "lounge", nihil: "tactile" })[Config.options?.panelFamily ?? "ii"] ?? "aurora"
     readonly property string selectedPack: Config.options?.sounds?.pack ?? "orbit"
@@ -510,7 +524,7 @@ Singleton {
         return root.builtinPacks.includes(pack) ? pack.charAt(0).toUpperCase() + pack.slice(1) : pack
     }
     function packSource(pack: string): string {
-        return ({ aurora: "Android / Material", tactile: "Kenney / Oculus", lounge: "KDE Ocean", orbit: "Oculus / Android", crystal: "Oculus / Kenney", arcade: "Kenney" })[pack] ?? ""
+        return ({ aurora: "Android / Material", tactile: "Kenney / Oculus", lounge: "KDE Ocean", orbit: "Oculus / Android", crystal: "Oculus / Kenney", arcade: "Kenney", material: "Material Design / ChromeOS" })[pack] ?? ""
     }
     readonly property string packInUseLabel: Translation.tr("Sound pack (%1)").arg(root.packLabel(root.soundPack))
     function choosePack(pack: string): void {
@@ -667,7 +681,7 @@ Singleton {
             root.playEvent(event);
         }
 
-        /// Hear an event in a sound pack (`aurora`, `tactile`, `lounge`, `orbit`, `crystal`, `arcade` or one of yours),
+        /// Hear an event in a sound pack (`aurora`, `tactile`, `lounge`, `orbit`, `crystal`, `arcade`, `material` or one of yours),
         /// whatever is switched on
         function previewEvent(event: string, pack: string): void {
             root.previewEvent(event, pack);

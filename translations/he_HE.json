@@ -1266,6 +1266,8 @@
   "Unnamed": "ללא שם",
   "Unpin from dock": "בטל את ההצמדה מהDock",
   "Up": "למעלה",
+  "Upload": "העלאה",
+  "Go up": "לתיקיית האב",
   "Up %1": "פועל %1",
   "Up Next": "למעלה הבא",
   "Up to date": "מעודכן",
@@ -4434,5 +4436,16 @@
   "Press any key or click to login": "לחץ על מקש כלשהו או לחץ בעכבר כדי להיכנס",
   "12-hour clock": "שעון 12 שעות",
   "Horizontal position": "מיקום אופקי",
-  "Vertical position": "מיקום אנכי"
+  "Vertical position": "מיקום אנכי",
+  "Free placement": "מיקום חופשי",
+  "Roaming": "משוטט",
+  "Wallpapers from the web": "רקעים מהאינטרנט",
+  "Mountains": "הרים",
+  "Scenery": "נופים",
+  "Download and apply": "הורדה והחלה",
+  "Live wallpaper": "רקע מונפש",
+  "Any size": "כל גודל",
+  "Every catalog. A dot marks the ones your picker lists.": "כל הקטלוגים. נקודה מסמנת את אלה המוצגים בבורר.",
+  "Online wallpapers": "רקעים מקוונים",
+  "Download failed": "ההורדה נכשלה"
 }
